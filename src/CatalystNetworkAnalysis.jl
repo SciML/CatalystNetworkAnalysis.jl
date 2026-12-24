@@ -6,6 +6,7 @@ using Satisfiability # For siphon detection
 
 # Algebraic functionality
 using Oscar
+import Catalyst: parameters
 
 # Linear programming (for concordance + deficiency)
 using JuMP, HiGHS
