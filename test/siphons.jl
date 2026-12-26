@@ -144,3 +144,33 @@ let
     @time ms = minimalsiphons(rn)
     @test issetequal(ms, siphons)
 end
+
+# Edge cases for minimal siphon detection.
+let
+    # Open network with inflow: neither A nor B can belong to a siphon.
+    rn_open = @reaction_network begin
+        k1, 0 --> A
+        k2, A --> B
+    end
+    @test isempty(minimalsiphons(rn_open))
+
+    # Catalytic production: A --> A + B implies A is a minimal siphon, B alone is not.
+    rn_cat = @reaction_network begin
+        k1, A --> A + B
+    end
+    @test issetequal(minimalsiphons(rn_cat), [[1]])
+
+    # Single species decay: A is the sole minimal siphon.
+    rn_decay = @reaction_network begin
+        k1, A --> 0
+    end
+    @test issetequal(minimalsiphons(rn_decay), [[1]])
+
+    # Disconnected components with one open and one closed component.
+    rn_disc = @reaction_network begin
+        k1, 0 --> A
+        k2, B --> C
+        k3, C --> B
+    end
+    @test issetequal(minimalsiphons(rn_disc), [[2, 3]])
+end
