@@ -55,8 +55,7 @@ function isconcentrationrobust(rn::ReactionSystem; p::VarMapType = Dict())
         return :INEXACTPARAMS
     end
 
-    # Compute steady state ideal.
-    sfr_f = eval(C.SFR(rn; p = p))
+    # Compute steady state ideal directly in the polynomial ring without codegen/eval.
     R,
         polyvars = polynomial_ring(
         QQ,
@@ -65,7 +64,7 @@ function isconcentrationrobust(rn::ReactionSystem; p::VarMapType = Dict())
             map(p -> Symbolics.tosymbol(p), parameters(rn))
         )
     )
-    sfr = sfr_f(polyvars...)
+    sfr = _steady_state_polynomials(rn, R, polyvars, p)
     specs = polyvars[1:numspecies(rn)]
 
     # If Grobner basis has an element of the form (x_i - α), we have ACR in i
@@ -109,6 +108,110 @@ function isconcentrationrobust(rn::ReactionSystem; p::VarMapType = Dict())
     end
 
     return :INCONCLUSIVE
+end
+
+function _eval_poly_expr(expr, R, varmap::Dict{Any, T}) where {T}
+    x = SymbolicUtils.unwrap(expr)
+    if x isa Integer || x isa Rational
+        return R(QQ(x))
+    elseif x isa AbstractFloat
+        return R(QQ(Rational(x)))
+    elseif haskey(varmap, x)
+        return varmap[x]
+    elseif SymbolicUtils.iscall(x)
+        op = SymbolicUtils.operation(x)
+        args = SymbolicUtils.arguments(x)
+        if op === (+)
+            acc = zero(R)
+            for a in args
+                v = _eval_poly_expr(a, R, varmap)
+                v === nothing && return nothing
+                acc += v
+            end
+            return acc
+        elseif op === (*)
+            acc = one(R)
+            for a in args
+                v = _eval_poly_expr(a, R, varmap)
+                v === nothing && return nothing
+                acc *= v
+            end
+            return acc
+        elseif op === (-)
+            if length(args) == 1
+                v = _eval_poly_expr(args[1], R, varmap)
+                v === nothing && return nothing
+                return -v
+            elseif length(args) == 2
+                v1 = _eval_poly_expr(args[1], R, varmap)
+                v2 = _eval_poly_expr(args[2], R, varmap)
+                (v1 === nothing || v2 === nothing) && return nothing
+                return v1 - v2
+            end
+        elseif op === (^) && length(args) == 2
+            exp_val = SymbolicUtils.unwrap(args[2])
+            if exp_val isa Integer && exp_val >= 0
+                base = _eval_poly_expr(args[1], R, varmap)
+                base === nothing && return nothing
+                return base^Int(exp_val)
+            end
+        elseif op === (/) && length(args) == 2
+            num = _eval_poly_expr(args[1], R, varmap)
+            den = _eval_poly_expr(args[2], R, varmap)
+            if num !== nothing && den !== nothing && is_constant(den) && !iszero(den)
+                return num * inv(constant_coefficient(den))
+            end
+        end
+    end
+    return nothing
+end
+
+function _steady_state_polynomials(rn::ReactionSystem, R, polyvars, p)
+    specs = species(rn)
+    params = parameters(rn)
+    ns = length(specs)
+    PT = elem_type(R)
+
+    varmap = Dict{Any, PT}()
+    for (i, s) in enumerate(specs)
+        varmap[SymbolicUtils.unwrap(s)] = polyvars[i]
+    end
+
+    if isempty(p)
+        for (j, pr) in enumerate(params)
+            varmap[SymbolicUtils.unwrap(pr)] = polyvars[ns + j]
+        end
+    else
+        p_varmap = Catalyst.symmap_to_varmap(rn, p)
+        length(p_varmap) != length(params) &&
+            error("Length of parameter assignments does not equal number of parameters.")
+        for pr in params
+            u = SymbolicUtils.unwrap(pr)
+            val = haskey(p_varmap, pr) ? p_varmap[pr] : p_varmap[u]
+            varmap[u] = R(QQ(val))
+        end
+    end
+
+    sm = speciesmap(rn)
+    S = netstoichmat(rn)
+    sfr = PT[zero(R) for _ in 1:ns]
+    for (r_idx, rx) in enumerate(reactions(rn))
+        rate_poly = _eval_poly_expr(rx.rate, R, varmap)
+        if rate_poly === nothing
+            return C.SFR(rn; p = p)(polyvars...)
+        end
+        flux = rate_poly
+        if !rx.only_use_rate
+            for (sub, stoich) in zip(rx.substrates, rx.substoich)
+                flux *= polyvars[sm[sub]]^Int(stoich)
+            end
+        end
+        for i in 1:ns
+            c = S[i, r_idx]
+            c != 0 && (sfr[i] += c * flux)
+        end
+    end
+    return sfr
 end
 
 """

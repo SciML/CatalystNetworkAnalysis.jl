@@ -377,12 +377,11 @@ function mixedvolume(rn::ReactionSystem, u0::VarMapType)
     (length(u0) != length(species(rn))) &&
         error("The length of the initial condition must equal the number of species in the reaction network.")
     sfr_f = modifiedSFR(rn, u0)
-    sfr = eval(sfr_f)
 
     @polyvar s[1:length(species(rn))]
     @polyvar k[1:length(parameters(rn))]
 
-    polysfr = sfr(vcat(s, k)...)
+    polysfr = sfr_f(vcat(s, k)...)
     supp = MixedSubdivisions.support(polysfr, s)
     return MixedSubdivisions.mixed_volume(supp)
 end
