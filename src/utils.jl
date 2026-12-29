@@ -23,17 +23,38 @@ reduced incidence matrix. Complexes that become identical after removing the
 species are merged before constructing `D`.
 """
 function removespec(rn::ReactionSystem, spec::Int64)
-    s, r = size(netstoichmat(rn))
-    Y_new = @view complexstoichmat(rn)[vcat(1:(spec - 1), (spec + 1):s), :]
-    complexes = transitiveclosure(eachcol(Y_new), ==)
-    Y_new = @view Y_new[:, first.(complexes)]
+    Y = complexstoichmat(rn)
+    s, nc = size(Y)
+    keep_rows = [i for i in 1:s if i != spec]
+    Y_sub = Matrix{Int64}(Y[keep_rows, :])
 
+    col_to_group = Dict{Vector{Int64}, Int}()
+    rep_cols = Int[]
+    groups = Vector{Vector{Int}}()
+    for j in 1:nc
+        col = Y_sub[:, j]
+        g = get(col_to_group, col, 0)
+        if g == 0
+            g = length(groups) + 1
+            col_to_group[col] = g
+            push!(rep_cols, j)
+            push!(groups, [j])
+        else
+            push!(groups[g], j)
+        end
+    end
+
+    Y_new = SparseArrays.sparse(@view Y_sub[:, rep_cols])
     D_old = incidencemat(rn)
-    D = SparseArrays.spzeros(Int64, length(complexes), size(D_old, 2))
+    D = SparseArrays.spzeros(Int64, length(groups), size(D_old, 2))
 
-    for (i, complex) in enumerate(complexes)
-        row = @view D[i, :]
-        row .= sum([D_old[c, :] for c in complex])
+    for (i, complex) in enumerate(groups)
+        for c in complex
+            for r in 1:size(D_old, 2)
+                v = D_old[c, r]
+                v != 0 && (D[i, r] += v)
+            end
+        end
     end
     return Y_new * D, D
 end

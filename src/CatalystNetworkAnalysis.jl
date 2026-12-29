@@ -2,7 +2,6 @@ module CatalystNetworkAnalysis
 
 using Catalyst
 using PrecompileTools: @compile_workload, @setup_workload
-using Satisfiability # For siphon detection
 
 # Algebraic functionality
 using Oscar
@@ -14,7 +13,7 @@ const ϵ::Float64 = 1.0e-4
 
 using LinearAlgebra
 using Graphs
-using IterTools, Combinatorics
+using Combinatorics
 using SparseArrays
 
 # Polytope analysis (EFMs)
@@ -44,13 +43,9 @@ include("translated.jl")
 export WRDZ_translation
 
 @setup_workload begin
+    S_pc = [1 -1; -1 1]
     @compile_workload begin
-        rn = @reaction_network begin
-            k₁, A --> B
-            k₂, B --> A
-        end
-        isconservative(rn)
-        isconsistent(rn)
+        has_positive_solution(S_pc)
     end
 end
 

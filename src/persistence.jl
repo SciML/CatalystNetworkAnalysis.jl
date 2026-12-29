@@ -79,49 +79,150 @@ end
 
 function minimalsiphons_smt(rs::ReactionSystem)
     ns = numspecies(rs)
+    ns == 0 && return Vector{Int}[]
     sm = speciesmap(rs)
 
-    # We encode the problem as a Boolean satisfiability problem. In a siphon search, species that belong to the siphon have a value of 1, and those that do not have a value of 0
-    @satvariable(specs[1:ns], Bool)
+    producers = [Vector{Vector{Int}}() for _ in 1:ns]
+    forbidden = falses(ns)
 
-    # Our initial constraint requires that there is at least one element in the siphon.
-    constraints = [or(specs)]
-    siphons = Array{Int}[]
-
-    # Each reaction adds some constraint to our satisfiability problem.
     for rx in reactions(rs)
-        # Determine substrate and product species for the given reaction.
-        subs = rx.substrates
-        prods = rx.products
-        sub_idx = [sm[sub] for sub in subs]
-        prod_idx = [sm[prod] for prod in prods]
-
-        # Add constraints as such:
-        # If the reaction has ∅ as a substrate complex, then it cannot be a member of a siphon.
-        # If s is produced by the reaction, then s = 1 implies that there is some species in the substrate complex that is also equal to 1.
-
+        sub_idx = Int[sm[sub] for sub in rx.substrates]
+        prod_idx = Int[sm[prod] for prod in rx.products]
         for p in prod_idx
-            if isempty(subs)
-                cons = not(specs[p])
-            else
-                cons = implies(specs[p], or([specs[s] for s in sub_idx]))
+            if isempty(sub_idx)
+                forbidden[p] = true
+            elseif p ∉ sub_idx
+                push!(producers[p], sub_idx)
             end
-            push!(constraints, cons)
         end
     end
 
-    # Solve the CSP to find a siphon.
-    status = sat!(constraints..., solver = Z3())
-
-    # Any time we find a siphon, we must add another constraint in order to ensure that the siphons are minimal. To disallow
-    while status == :SAT
-        siphon = findall(Satisfiability.value(specs))
-        push!(siphons, siphon)
-        push!(constraints, or(not.(specs[siphon])))
-        status = sat!(constraints..., solver = Z3())
+    for p in 1:ns
+        unique!(producers[p])
     end
 
-    return removesupersets(siphons)
+    avail = .!forbidden
+    must = falses(ns)
+    results = Vector{Int}[]
+    _find_minimal_siphons!(results, must, avail, producers, falses(ns))
+    return results
+end
+
+function _maximal_siphon!(avail::BitVector, producers::Vector{Vector{Vector{Int}}})
+    ns = length(avail)
+    changed = true
+    while changed
+        changed = false
+        for p in 1:ns
+            avail[p] || continue
+            for subs in producers[p]
+                if !any(s -> avail[s], subs)
+                    avail[p] = false
+                    changed = true
+                    break
+                end
+            end
+        end
+    end
+    return avail
+end
+
+function _is_siphon(set::BitVector, producers::Vector{Vector{Vector{Int}}})
+    for p in 1:length(set)
+        set[p] || continue
+        for subs in producers[p]
+            any(s -> set[s], subs) || return false
+        end
+    end
+    return true
+end
+
+function _is_minimal_siphon(
+        set::BitVector, producers::Vector{Vector{Vector{Int}}}, scratch::BitVector
+    )
+    for x in 1:length(set)
+        set[x] || continue
+        copyto!(scratch, set)
+        scratch[x] = false
+        _maximal_siphon!(scratch, producers)
+        any(scratch) && return false
+    end
+    return true
+end
+
+function _find_minimal_siphons!(
+        results::Vector{Vector{Int}}, must::BitVector, avail::BitVector,
+        producers::Vector{Vector{Vector{Int}}}, scratch::BitVector
+    )
+    _maximal_siphon!(avail, producers)
+    any(avail) || return nothing
+
+    ns = length(must)
+    for i in 1:ns
+        (must[i] && !avail[i]) && return nothing
+    end
+
+    changed = true
+    while changed
+        changed = false
+        for p in 1:ns
+            must[p] || continue
+            for subs in producers[p]
+                covered = false
+                cnt = 0
+                last_s = 0
+                for s in subs
+                    if must[s]
+                        covered = true
+                        break
+                    elseif avail[s]
+                        cnt += 1
+                        last_s = s
+                    end
+                end
+                if !covered && cnt == 1
+                    must[last_s] = true
+                    changed = true
+                end
+            end
+        end
+    end
+
+    if any(must) && _is_siphon(must, producers)
+        if _is_minimal_siphon(must, producers, scratch)
+            push!(results, findall(must))
+        end
+        return nothing
+    end
+
+    branch_s = 0
+    if any(must)
+        for p in 1:ns
+            must[p] || continue
+            for subs in producers[p]
+                any(u -> must[u], subs) && continue
+                for s in subs
+                    if avail[s]
+                        branch_s = s
+                        break
+                    end
+                end
+                branch_s != 0 && break
+            end
+            branch_s != 0 && break
+        end
+    else
+        branch_s = findfirst(avail)
+    end
+
+    avail_exc = copy(avail)
+    avail_exc[branch_s] = false
+    _find_minimal_siphons!(results, copy(must), avail_exc, producers, scratch)
+
+    must_inc = copy(must)
+    must_inc[branch_s] = true
+    _find_minimal_siphons!(results, must_inc, avail, producers, scratch)
+    return nothing
 end
 
 function removesupersets(indexsets)
