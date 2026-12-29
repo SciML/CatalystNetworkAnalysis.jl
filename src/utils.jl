@@ -1,17 +1,8 @@
-function deficiency(S::Matrix{Int64}, D::Matrix{Int64})
-    n = size(S, 1)
-    ss = rank(S)
-    l = length(linkageclasses(incidencematgraph(D)))
-
-    return n - l - ss
-end
-
-function deficiency(S::SparseMatrixCSC{Int, Int}, D::SparseMatrixCSC{Int, Int})
+function deficiency(S::AbstractMatrix{<:Integer}, D::AbstractMatrix{<:Integer})
     n = size(D, 1)
-    ss = rank(Matrix(S))
+    ss = S isa SparseMatrixCSC ? rank(Matrix(S)) : rank(S)
     nonnull_rx = findall(!iszero, eachcol(D))
-    l = length(Catalyst.linkageclasses(incidencematgraph(D[:, nonnull_rx])))
-
+    l = length(Catalyst.linkageclasses(Catalyst.incidencematgraph(D[:, nonnull_rx])))
     return n - l - ss
 end
 

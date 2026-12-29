@@ -1,4 +1,4 @@
-using Catalyst, CatalystNetworkAnalysis
+using Catalyst, CatalystNetworkAnalysis, SparseArrays
 const C = CatalystNetworkAnalysis
 
 # Basic examples (section 2)
@@ -93,4 +93,14 @@ let
     ]
 
     @test CatalystNetworkAnalysis.deficiency(S, D) == 1
+
+    # deficiency accepts dense and sparse combinations without densifying D.
+    for spec in (2, 3)
+        S, D = CatalystNetworkAnalysis.removespec(rn, spec)
+        expected = CatalystNetworkAnalysis.deficiency(S, D)
+        @test CatalystNetworkAnalysis.deficiency(Matrix(S), Matrix(D)) == expected
+        @test CatalystNetworkAnalysis.deficiency(SparseMatrixCSC(S), D) == expected
+        @test CatalystNetworkAnalysis.deficiency(S, Matrix(D)) == expected
+        @test CatalystNetworkAnalysis.deficiency(SparseMatrixCSC(S), SparseMatrixCSC(D)) == expected
+    end
 end
